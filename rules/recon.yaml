@@ -1,0 +1,84 @@
+# Reconnaissance: mapping the application before attacking it.
+
+rules:
+  - id: recon-path-enumeration
+    name: Path enumeration / directory scanning
+    severity: medium
+    mitre: T1595.003
+    description: >
+      One source requesting many distinct paths that do not exist. The signature
+      of a scanner working through a wordlist.
+    rationale: >
+      Distinct paths, not request count — a scanner retrying the same missing
+      asset is a broken client, whereas forty different misses is somebody
+      drawing a map.
+    window: 5m
+    group_by: source_ip
+    distinct: path
+    threshold: 25
+    match:
+      status: 404
+
+  - id: recon-sensitive-files
+    name: Probing for exposed secrets and admin panels
+    severity: high
+    mitre: T1595
+    description: >
+      Requests for files that should never be web-reachable — .env, .git,
+      backups, database dumps — or for admin panels belonging to software this
+      application does not run.
+    rationale: >
+      Nobody browses to /.env by accident. Even a single request is a stronger
+      signal than a hundred ordinary 404s, so the threshold is deliberately low.
+      A hit on /.git/config or /.env means checking whether it returned 200 is
+      now the most urgent thing you will do today.
+    window: 10m
+    group_by: source_ip
+    threshold: 3
+    match:
+      # (?x) is verbose mode: whitespace in the pattern is ignored, which lets
+      # this stay readable across lines. Without it, YAML folds the newlines
+      # into spaces and every alternative after the first line stops matching.
+      path:
+        regex: '(?x) (^|/) ( \.env | \.git | \.aws | \.ssh | \.htpasswd | id_rsa
+                | wp-login\.php | wp-admin | xmlrpc\.php | phpmyadmin
+                | \.DS_Store | config\.(json|php|yml)
+                | (backup|dump|db)\.(sql|zip|tar|gz)
+                | admin\.php | server-status )'
+
+  - id: recon-traversal-attempt
+    name: Path traversal attempt
+    severity: high
+    mitre: T1083
+    description: >
+      Requests containing directory-traversal sequences, including the usual
+      URL-encoded and double-encoded variants.
+    rationale: >
+      This application serves user-uploaded files, which makes traversal a
+      plausible route to reading something that belongs to another tenant. One
+      attempt is worth knowing about; two is intent.
+    window: 10m
+    group_by: source_ip
+    threshold: 2
+    match:
+      path: {regex: '(\.\./|\.\.%2f|%2e%2e|%252e|\.\.\\)'}
+
+  - id: recon-scanner-user-agent
+    name: Known scanning tool user agent
+    severity: low
+    description: >
+      A request identifying itself as a security scanner. Low severity because
+      it is trivially spoofed and often just internet background noise — but it
+      is useful context beside any other finding from the same source.
+    rationale: >
+      Kept deliberately low. An attacker who matters will not announce
+      themselves in the user agent, so treating this as high would train
+      everyone to ignore the tool.
+    window: 1h
+    group_by: source_ip
+    threshold: 1
+    match:
+      user_agent:
+        regex: '(?x) ( sqlmap | nikto | nmap | masscan | dirbuster | gobuster
+                | feroxbuster | wpscan | acunetix | nessus | zgrab | havij
+                | nuclei | whatweb )'

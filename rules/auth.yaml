@@ -1,0 +1,88 @@
+# Authentication attacks.
+#
+# The ordering here is deliberate: the rule that matters most is not the one
+# that fires when somebody tries, it is the one that fires when they succeed.
+
+rules:
+  - id: auth-brute-force
+    name: Brute force against login
+    severity: medium
+    mitre: T1110.001
+    description: >
+      One source failing authentication repeatedly in a short window. Medium on
+      its own — the internet background-noise level of this is high and a
+      rate limiter usually absorbs it. Escalate if auth-brute-force-success also
+      fired for the same source.
+    rationale: >
+      Ten failures in five minutes is well past a human mistyping a password
+      twice, and comfortably under what a real user hits during a password
+      reset.
+    window: 5m
+    group_by: source_ip
+    threshold: 10
+    match:
+      path: {regex: '^/api/auth/(login|verify)'}
+      method: POST
+      status: [400, 401, 403, 429]
+
+  - id: auth-brute-force-success
+    name: Successful login after sustained failures
+    severity: critical
+    mitre: T1110
+    description: >
+      Repeated authentication failures from one source followed by a success.
+      This is the shape of a brute force that worked, and it is the single
+      highest-value pattern in this ruleset.
+    rationale: >
+      A lower threshold than the plain brute-force rule is correct here. Five
+      failures then a success is suspicious in a way that five failures alone is
+      not, because the outcome changes what it means. Treat as a possible
+      account compromise until the account owner says otherwise.
+    window: 10m
+    then_window: 5m
+    group_by: source_ip
+    threshold: 5
+    match:
+      path: {regex: '^/api/auth/(login|verify)'}
+      method: POST
+      status: [400, 401, 403]
+    then:
+      path: {regex: '^/api/auth/(login|verify)'}
+      method: POST
+      status: 200
+
+  - id: auth-credential-stuffing
+    name: Credential stuffing — many accounts, one source
+    severity: high
+    mitre: T1110.004
+    description: >
+      One source attempting authentication against many distinct targets. Where
+      a brute force is deep against one account, stuffing is wide across many,
+      typically replaying a breach dump.
+    rationale: >
+      Counts distinct paths rather than raw requests, so a rate-limited attacker
+      going slowly still trips it. Volume is the wrong signal for this attack;
+      breadth is the right one.
+    window: 15m
+    group_by: source_ip
+    distinct: path
+    threshold: 8
+    match:
+      path: {regex: '^/api/(auth|users)/'}
+      status: [400, 401, 403, 404]
+
+  - id: auth-rate-limit-sustained
+    name: Sustained rate limiting of one source
+    severity: medium
+    description: >
+      A source repeatedly hitting HTTP 429. The rate limiter is doing its job;
+      this rule exists because somebody should still know it is happening.
+    rationale: >
+      A control firing constantly is information. Either an attack is being
+      absorbed, or a legitimate client is misconfigured and someone is having a
+      bad day for a reason nobody has noticed.
+    window: 5m
+    group_by: source_ip
+    threshold: 20
+    match:
+      status: 429

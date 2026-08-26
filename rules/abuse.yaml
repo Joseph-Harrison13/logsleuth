@@ -1,0 +1,88 @@
+# Authenticated abuse: things that only matter once somebody is already inside.
+
+rules:
+  - id: abuse-authz-probing
+    name: Repeated authorization failures
+    severity: high
+    mitre: T1078
+    description: >
+      One source being refused repeatedly by authorization (403) rather than
+      authentication (401). They have a valid session and are reaching for
+      things it does not cover.
+    rationale: >
+      This is the signature that matters most in a multi-tenant application. A
+      401 storm is usually a stranger at the door; a 403 storm is someone
+      already inside trying doors. Distinguishing the two is worth more than
+      either alert alone.
+    window: 10m
+    group_by: source_ip
+    threshold: 8
+    match:
+      status: 403
+
+  - id: abuse-admin-route-probing
+    name: Non-admin probing administrative routes
+    severity: high
+    description: >
+      Repeated refusals specifically on administrative endpoints — user
+      management, org settings, the audit log.
+    rationale: >
+      Privilege escalation attempts concentrate here. Broken access control is
+      the most common serious web vulnerability, and this is what looking for it
+      leaves behind in the logs.
+    window: 15m
+    group_by: source_ip
+    threshold: 4
+    match:
+      path: {regex: '(?x) ^/api/ ( users | admin | dashboard/admin | org )'}
+      status: [401, 403, 404]
+
+  - id: abuse-mass-download
+    name: Bulk file access from one source
+    severity: medium
+    mitre: T1530
+    description: >
+      A large number of successful file downloads in a short window — the shape
+      of an account being emptied rather than used.
+    rationale: >
+      Deliberately medium and deliberately noisy-adjacent: a genuine bulk export
+      looks identical to exfiltration from the logs alone. The alert is a prompt
+      to ask the account owner, not a conclusion.
+    window: 10m
+    group_by: source_ip
+    threshold: 40
+    match:
+      path: {regex: '^/api/files/'}
+      method: GET
+      status: 200
+
+  - id: abuse-upload-flood
+    name: Upload flood
+    severity: medium
+    description: >
+      Many uploads from one source in a short window. Storage abuse, an attempt
+      to exhaust a quota, or somebody feeding payloads to the malware scanner to
+      see what gets through.
+    window: 5m
+    group_by: source_ip
+    threshold: 25
+    match:
+      path: {regex: '^/api/files'}
+      method: POST
+      status: {lt: 500}
+
+  - id: abuse-server-errors
+    name: One source causing repeated server errors
+    severity: high
+    description: >
+      A single source driving 5xx responses. Either they have found input the
+      application cannot handle, or they are actively fuzzing it.
+    rationale: >
+      Ordinary users do not generate server errors in bursts. A 500 is the
+      application admitting it reached a state its author did not consider,
+      which is exactly the state an attacker is hunting for.
+    window: 5m
+    group_by: source_ip
+    threshold: 10
+    match:
+      status: {gte: 500}
